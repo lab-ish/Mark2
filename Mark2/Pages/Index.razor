@@ -8,6 +8,7 @@
 
 @inject IJSRuntime JSRuntime
 @inject ISnackbar Snackbar
+@inject IDialogService DialogService
 @inject IStringLocalizer<Index> Loc
 
 <PageTitle>Mark2 - @Loc["MarkRecognition"]</PageTitle>
@@ -170,10 +171,20 @@
     <MudCard Style="margin: 2em 0; height: 1000;">
         <MudCardHeader>
             <CardHeaderContent>
-                <MudText Typo="Typo.body1">@survey.ImageFiles[logIndex].Name</MudText>
+                <MudText Typo="Typo.body1">
+                    @survey.ImageFiles[logIndex].Name
+                    @if (survey.CorrectedCount(SelectedFileName) > 0)
+                    {
+                        <span class="mark2-corrected-count">(@Loc["Corrected"]: @survey.CorrectedCount(SelectedFileName))</span>
+                    }
+                </MudText>
             </CardHeaderContent>
             <CardHeaderActions>
-                @if (isLoadingLogImage)
+                <MudTooltip Text="@Loc["ClearCorrections"]">
+                    <MudIconButton Icon="@Icons.Material.Filled.Undo" Color="Color.Primary" OnClick=ClearCorrections
+                        Disabled="@(isLoadingLogImage || survey.CorrectedCount(SelectedFileName) == 0)" />
+                </MudTooltip>
+                @if (isLoadingLogImage || isRenderingLogImage)
                 {
                     <MudIconButton Icon="@Icons.Material.Filled.Download" Color="Color.Default" Disabled=true />
                 }
@@ -186,7 +197,7 @@
         <MudCardContent Style="padding-bottom: 2.5em;">
             <MudGrid>
                 <MudItem xs="2" Class="d-flex align-center justify-center">
-                    @if (logIndex > 0 && !isLoadingLogImage)
+                    @if (logIndex > 0 && !isLoadingLogImage && !isRenderingLogImage)
                     {
                         <MudFab StartIcon="@Icons.Material.Filled.ChevronLeft" Color="Color.Primary"
                             OnClick=DecrementLogIndex />
@@ -204,11 +215,28 @@
                     }
                     else
                     {
-                        <img src="data:image/png;base64,@survey.SelectedLogImage" style="width: 80%;" />
+                        <div class="mark2-log-image">
+                            <img src="data:image/png;base64,@survey.SelectedLogImage" />
+                            @if (survey.Boxes.TryGetValue(SelectedFileName, out var boxes))
+                            {
+                                var questions = survey.Pages[logIndex % survey.Pages.Count].Questions;
+                                // Clicking a box marks or unmarks it; the boxes are drawn in the image, so they are transparent here
+                                <svg viewBox="0 0 @boxes.Width @boxes.Height" preserveAspectRatio="none">
+                                    @foreach (var box in boxes.Boxes)
+                                    {
+                                        <rect x="@box.X" y="@box.Y" width="@box.Width" height="@box.Height"
+                                            class="@(survey.IsCorrected(SelectedFileName, box.Question) ? "corrected" : "")"
+                                            @onclick="() => ToggleMark(box)">
+                                            <title>@questions[box.Question].Text: @box.Value</title>
+                                        </rect>
+                                    }
+                                </svg>
+                            }
+                        </div>
                     }
                 </MudItem>
                 <MudItem xs="2" Class="d-flex align-center justify-center">
-                    @if (logIndex < survey.ImageFiles.Count - 1 && !isLoadingLogImage)
+                    @if (logIndex < survey.ImageFiles.Count - 1 && !isLoadingLogImage && !isRenderingLogImage)
                     {
                         <MudFab StartIcon="@Icons.Material.Filled.ChevronRight" Color="Color.Primary"
                             OnClick=IncrementLogIndex />
@@ -256,6 +284,13 @@
     // Saving all the log images as a ZIP file after the recognition
     private bool isSavingLogImages = false;
     private int savedLogImages = 0;
+
+    // Correcting the answers by clicking the boxes on the log image: the log image is rendered again
+    // with the corrections, and only the result of the last click is shown
+    private bool isRenderingLogImage = false;
+    private int renderVersion = 0;
+
+    private string SelectedFileName => survey.ImageFiles[logIndex].Name;
 
     // Loading files and starting the recognition are disabled while either is running
     private bool IsBusy => stopwatch.IsRunning || isSavingLogImages;
@@ -379,6 +414,19 @@
 
     private async Task Start()
     {
+        // Recognizing again drops the corrections made by hand
+        if (isCompleted && survey.Corrections.Count > 0)
+        {
+            bool? confirmed = await DialogService.ShowMessageBoxAsync(
+                Loc["StartRecognition"], Loc["CorrectionsWillBeLost"], yesText: Loc["StartRecognition"], cancelText: Loc["Cancel"]);
+            if (confirmed != true)
+            {
+                return;
+            }
+        }
+        survey.Corrections = new();
+        survey.Boxes = new();
+
         if (surveyId != null)
         {
             survey.SetupPositionsFromRepository(repositoryPayloadName);
@@ -609,6 +657,39 @@
         catch (JSException ex)
         {
             Snackbar.Add(ex.Message, Severity.Error);
+        }
+    }
+
+    private async Task ToggleMark(MarkBox box)
+    {
+        survey.ToggleMark(SelectedFileName, box.Question, box.Value);
+        await RenderSelectedLogImage();
+    }
+
+    private async Task ClearCorrections()
+    {
+        survey.Corrections.Remove(SelectedFileName);
+        await RenderSelectedLogImage();
+    }
+
+    // Renders the selected log image again with the corrections. The previous image stays shown meanwhile.
+    private async Task RenderSelectedLogImage()
+    {
+        if (workersTask is not { IsCompletedSuccessfully: true })
+        {
+            return;
+        }
+
+        int version = ++renderVersion;
+        isRenderingLogImage = true;
+        var logImage = await survey.RenderLogImageBase64(logIndex, workersTask.Result);
+        if (version == renderVersion)
+        {
+            if (logImage != null)
+            {
+                survey.SelectedLogImage = logImage;
+            }
+            isRenderingLogImage = false;
         }
     }
 

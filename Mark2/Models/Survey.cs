@@ -28,6 +28,13 @@ public class Survey
     public Dictionary<string, List<List<int>>> Answers { get; set; }
     public string SelectedLogImage { get; set; }
 
+    // The size and the mark areas of each image by the file name, to correct the answers on the image
+    public Dictionary<string, ImageBoxes> Boxes { get; set; } = [];
+
+    // The answers corrected by hand by the file name and the index of the question in the page.
+    // Answers keeps the recognized answers; a correction equal to the recognized answer is not kept.
+    public Dictionary<string, Dictionary<int, List<int>>> Corrections { get; set; } = [];
+
     public Survey()
     {
         ImageFiles = new List<IBrowserFile>();
@@ -210,7 +217,7 @@ public class Survey
         try
         {
             var resultJson = await workers.InvokeAsync<string>("Mark2Worker.WorkerMethods.Recognize",
-                [stream.ToArray(), pageJson, ColorThreshold, AreaThreshold, updateLogImage]);
+                [stream.ToArray(), pageJson, ColorThreshold, AreaThreshold, updateLogImage, CorrectionsJson(ImageFiles[index].Name)]);
             result = JsonSerializer.Deserialize(resultJson, WorkerJsonContext.Default.RecognitionResult)!;
         }
         catch (InvalidOperationException ex)
@@ -224,6 +231,14 @@ public class Survey
         }
 
         Answers[ImageFiles[index].Name] = result.Answers;
+        if (result.Boxes.Count > 0)
+        {
+            Boxes[ImageFiles[index].Name] = new(result.ImageWidth, result.ImageHeight, result.Boxes);
+        }
+        else
+        {
+            Boxes.Remove(ImageFiles[index].Name);
+        }
         if (updateLogImage)
         {
             SelectedLogImage = result.LogImage ?? string.Empty;
@@ -234,6 +249,13 @@ public class Survey
     // so that all the log images can be saved after the recognition. Returns null when the worker fails.
     public async Task<byte[]?> RenderLogImage(int index, WebWorkerPool workers)
     {
+        var logImage = await RenderLogImageBase64(index, workers);
+        return logImage == null ? null : Convert.FromBase64String(logImage);
+    }
+
+    // The same as RenderLogImage, as base64 to show it
+    public async Task<string?> RenderLogImageBase64(int index, WebWorkerPool workers)
+    {
         MemoryStream stream = new();
         await ImageFiles[index].OpenReadStream(1024 * 1024 * 24).CopyToAsync(stream);
         var pageJson = JsonSerializer.Serialize(Pages[index % Pages.Count], WorkerJsonContext.Default.Page);
@@ -241,9 +263,9 @@ public class Survey
         try
         {
             var resultJson = await workers.InvokeAsync<string>("Mark2Worker.WorkerMethods.Recognize",
-                [stream.ToArray(), pageJson, ColorThreshold, AreaThreshold, true]);
+                [stream.ToArray(), pageJson, ColorThreshold, AreaThreshold, true, CorrectionsJson(ImageFiles[index].Name)]);
             var result = JsonSerializer.Deserialize(resultJson, WorkerJsonContext.Default.RecognitionResult)!;
-            return result.LogImage == null ? null : Convert.FromBase64String(result.LogImage);
+            return result.LogImage;
         }
         catch (InvalidOperationException ex)
         {
@@ -255,6 +277,55 @@ public class Survey
     // The file name of the log image of an image, the same for one image and for all images
     public static string LogImageFileName(string imageFileName) =>
         $"Mark2-Log-{Path.GetFileNameWithoutExtension(imageFileName)}.png";
+
+    private string CorrectionsJson(string fileName) =>
+        Corrections.TryGetValue(fileName, out var corrections)
+            ? JsonSerializer.Serialize(corrections, WorkerJsonContext.Default.DictionaryInt32ListInt32)
+            : string.Empty;
+
+    public bool IsCorrected(string fileName, int question) =>
+        Corrections.TryGetValue(fileName, out var corrections) && corrections.ContainsKey(question);
+
+    public int CorrectedCount(string fileName) =>
+        Corrections.TryGetValue(fileName, out var corrections) ? corrections.Count : 0;
+
+    // The answer to use: the correction if any, otherwise the recognized answer
+    public List<int> EffectiveAnswer(string fileName, int question) =>
+        Corrections.TryGetValue(fileName, out var corrections) && corrections.TryGetValue(question, out var answer)
+            ? answer
+            : Answers[fileName][question];
+
+    // Marks or unmarks a value of a question by hand
+    public void ToggleMark(string fileName, int question, int value)
+    {
+        var marked = EffectiveAnswer(fileName, question).ToHashSet();
+        if (!marked.Remove(value))
+        {
+            marked.Add(value);
+        }
+
+        // In the order of the areas, as the recognition gives them
+        var answer = Boxes[fileName].Boxes.Where(b => b.Question == question).Select(b => b.Value)
+            .Distinct().Where(marked.Contains).ToList();
+
+        if (!Corrections.TryGetValue(fileName, out var corrections))
+        {
+            corrections = [];
+            Corrections[fileName] = corrections;
+        }
+        if (answer.SequenceEqual(Answers[fileName][question]))
+        {
+            corrections.Remove(question);
+            if (corrections.Count == 0)
+            {
+                Corrections.Remove(fileName);
+            }
+        }
+        else
+        {
+            corrections[question] = answer;
+        }
+    }
 
     public string ResultSpreadsheet()
     {
@@ -303,10 +374,24 @@ public class Survey
             }
 
             names.Add(_answers.Key);
-            foreach (var answer in _answers.Value)
+            for (int question = 0; question < _answers.Value.Count; question++)
             {
                 var cell = GetCell(row, questionIndex);
-                if (answer.Count == 0)
+                var answer = EffectiveAnswer(_answers.Key, question);
+                if (IsCorrected(_answers.Key, question))
+                {
+                    // A corrected answer is pale blue whether it is blank, one value or several values
+                    cell.Style.Fill.BackgroundColor = PaleBlue;
+                    if (answer.Count == 1)
+                    {
+                        cell.Value = answer[0];
+                    }
+                    else if (answer.Count > 1)
+                    {
+                        cell.Value = string.Join(";", answer);
+                    }
+                }
+                else if (answer.Count == 0)
                 {
                     cell.Style.Fill.BackgroundColor = Gold;
                 }
@@ -377,7 +462,8 @@ public class Survey
         }
     }
 
-    // Same indexed colors as NPOI's IndexedColors.Gold (51) and IndexedColors.Coral (29)
+    // Same indexed colors as NPOI's IndexedColors.Gold (51), IndexedColors.Coral (29) and IndexedColors.PaleBlue (44)
     private static readonly XLColor Gold = XLColor.FromIndex(51);
     private static readonly XLColor Coral = XLColor.FromIndex(29);
+    private static readonly XLColor PaleBlue = XLColor.FromIndex(44);
 }

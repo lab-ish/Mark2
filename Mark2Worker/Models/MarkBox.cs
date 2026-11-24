@@ -1,0 +1,12 @@
+namespace Mark2Worker;
+
+// The area of a mark in the image in pixels, so that the answer can be corrected by clicking it
+public class MarkBox
+{
+    public int Question { get; set; }
+    public int Value { get; set; }
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+}

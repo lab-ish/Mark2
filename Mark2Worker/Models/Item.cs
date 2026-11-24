@@ -18,6 +18,11 @@ public partial class Item : IDisposable
     public double ColorThreshold { get; set; }
     public double AreaThreshold { get; set; }
     public List<List<int>> Answers { get; set; }
+    public List<MarkBox> Boxes { get; set; } = [];
+
+    // The answers corrected by hand, by the index of the question. They change only the colors of the log image:
+    // a box marked by the correction is blue and a box unmarked by it is left as it is. Answers stay as recognized.
+    public Dictionary<int, List<int>> Corrections { get; set; } = [];
 
     // Always encode as RGB; otherwise the encoder inherits the source format (e.g. grayscale JPEG) and drops the overlay colors
     private static readonly PngEncoder LogImageEncoder = new()
@@ -255,6 +260,7 @@ public partial class Item : IDisposable
     {
         Squares = DetectSquares();
         Answers = [];
+        Boxes = [];
 
         foreach (var (question, qid) in Page.Questions.Select((question, qid) => (question, qid)))
         {
@@ -277,16 +283,34 @@ public partial class Item : IDisposable
                             }
                         }
                     }
-                    if ((double)count / ((bottomRight[0] - topLeft[0]) * (bottomRight[1] - topLeft[1])) > AreaThreshold)
+                    bool detected = (double)count / ((bottomRight[0] - topLeft[0]) * (bottomRight[1] - topLeft[1])) > AreaThreshold;
+                    if (detected)
                     {
                         _answers.Add(area.Value);
-                        FillRect(topLeft[0], topLeft[1], bottomRight[0] - topLeft[0], bottomRight[1] - topLeft[1],
-                            Color.ParseHex("#00FF00FF").ToPixel<Rgba32>(), 0.4f);
                     }
-                    else
+
+                    Boxes.Add(new MarkBox
+                    {
+                        Question = qid,
+                        Value = area.Value,
+                        X = topLeft[0],
+                        Y = topLeft[1],
+                        Width = bottomRight[0] - topLeft[0],
+                        Height = bottomRight[1] - topLeft[1]
+                    });
+
+                    bool marked = Corrections.TryGetValue(qid, out var corrected) ? corrected.Contains(area.Value) : detected;
+                    string? color = (marked, detected) switch
+                    {
+                        (true, false) => "#0000FFFF", // marked by the correction
+                        (true, true) => "#00FF00FF",
+                        (false, false) => "#FF0000FF",
+                        (false, true) => null // unmarked by the correction
+                    };
+                    if (color != null)
                     {
                         FillRect(topLeft[0], topLeft[1], bottomRight[0] - topLeft[0], bottomRight[1] - topLeft[1],
-                            Color.ParseHex("#FF0000FF").ToPixel<Rgba32>(), 0.4f);
+                            Color.ParseHex(color).ToPixel<Rgba32>(), 0.4f);
                     }
                 }
             }

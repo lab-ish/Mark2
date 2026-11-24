@@ -1,0 +1,38 @@
+﻿.mark2-log-image {
+    position: relative;
+    width: 80%;
+}
+
+.mark2-log-image img {
+    display: block;
+    width: 100%;
+}
+
+.mark2-log-image svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.mark2-log-image rect {
+    fill: transparent;
+    cursor: pointer;
+    vector-effect: non-scaling-stroke;
+}
+
+/* The boxes of a corrected question */
+.mark2-log-image rect.corrected {
+    stroke: #0000ff;
+    stroke-width: 1px;
+}
+
+.mark2-log-image rect:hover {
+    stroke: var(--mud-palette-primary);
+    stroke-width: 2px;
+}
+
+.mark2-corrected-count {
+    margin-left: 0.5em;
+    color: #0000ff;
+}

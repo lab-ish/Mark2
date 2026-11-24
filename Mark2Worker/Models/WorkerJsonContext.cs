@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 // Source generation keeps the serialization working with trimming and AOT.
 [JsonSerializable(typeof(Page))]
 [JsonSerializable(typeof(RecognitionResult))]
+[JsonSerializable(typeof(Dictionary<int, List<int>>))]
 public partial class WorkerJsonContext : JsonSerializerContext
 {
 }

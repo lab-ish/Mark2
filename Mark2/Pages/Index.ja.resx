@@ -189,4 +189,16 @@
   <data name="LogImagesFailed" xml:space="preserve">
     <value>保存できなかった結果画像</value>
   </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>キャンセル</value>
+  </data>
+  <data name="ClearCorrections" xml:space="preserve">
+    <value>この画像の修正を取り消す</value>
+  </data>
+  <data name="Corrected" xml:space="preserve">
+    <value>修正</value>
+  </data>
+  <data name="CorrectionsWillBeLost" xml:space="preserve">
+    <value>枠をクリックして修正した内容は失われます。</value>
+  </data>
 </root>

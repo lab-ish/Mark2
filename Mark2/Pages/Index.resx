@@ -189,4 +189,16 @@
   <data name="LogImagesFailed" xml:space="preserve">
     <value>Some result images could not be saved</value>
   </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="ClearCorrections" xml:space="preserve">
+    <value>Undo the corrections of this image</value>
+  </data>
+  <data name="Corrected" xml:space="preserve">
+    <value>Corrected</value>
+  </data>
+  <data name="CorrectionsWillBeLost" xml:space="preserve">
+    <value>The corrections made by clicking the boxes will be lost.</value>
+  </data>
 </root>
