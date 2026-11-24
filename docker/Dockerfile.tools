@@ -1,0 +1,12 @@
+# Tools for testing Mark2: test image generation (PyMuPDF, Pillow) and end-to-end tests
+# (Playwright with headless Chromium). The repository is mounted at /src.
+FROM mcr.microsoft.com/playwright/python:v1.58.0-noble
+
+RUN pip install --no-cache-dir --break-system-packages \
+        playwright==1.58.0 pymupdf pillow numpy openpyxl \
+    && mkdir -p /home/tools && chmod 1777 /home/tools
+
+ENV HOME=/home/tools \
+    PYTHONDONTWRITEBYTECODE=1
+
+WORKDIR /src

@@ -34,6 +34,29 @@ ImageSharp 4 requires a Six Labors license key at build time. Set it in the `Six
 % SixLaborsLicenseKey=... dotnet publish Mark2 -c Release -p GHPages=true -p GHPagesBase=/
 ```
 
+## Docker
+
+`docker/` builds, serves and tests Mark2 in Docker, without installing .NET on the host. `docker/mark2.sh` wraps `docker/compose.yaml` and runs the build as the host user.
+
+```sh
+% docker/mark2.sh build          # Debug publish with the official .NET SDK image (mcr.microsoft.com/dotnet/sdk:11.0)
+% docker/mark2.sh release        # Release publish (AOT); add -p:EmccLinkOptimizationFlag=-O1 if memory is short
+% docker/mark2.sh up             # nginx: http://localhost:8080/ and https://<host>:8443/
+% docker/mark2.sh down
+```
+
+.NET on WebAssembly needs a secure context (`crypto.subtle`), so plain HTTP works only on `localhost`. From another machine, open `https://<host>:8443/` and accept the warning for the self-signed certificate that `docker/mark2.sh up` creates in `docker/certs/` (not committed).
+
+## Testing with generated answer sheets
+
+`tools/testdata/gen.py` draws marks on an answer sheet PDF at the positions in its layout file, and writes the images with the expected answers (normal, light, half filled, small, overflowing and erased marks, with scanner-like distortion), and marked PDFs to print and scan. `tools/e2e/run.py` runs Mark2 in headless Chromium (Playwright) on the images and compares the downloaded spreadsheet with the expected answers. Both run in the tools container; `/in` and `/data` are `../10_in` and `../99_out` by default (`MARK2_IN` and `MARK2_DATA` change them).
+
+```sh
+% docker/mark2.sh build && docker/mark2.sh up
+% docker/mark2.sh tools python3 tools/testdata/gen.py --pdf /in/sheet.pdf --layout /in/layout.xlsx --out /data/testdata
+% docker/mark2.sh tools python3 tools/e2e/run.py --layout /in/layout.xlsx --data /data/testdata --out /data/e2e
+```
+
 ## Deployment
 
 Pushing to `main` runs `.github/workflows/github-pages.yml`, which publishes the app and deploys it to GitHub Pages. The license key is read from the `SIXLABORS_LICENSE_KEY` repository secret.

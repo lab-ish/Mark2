@@ -39,6 +39,9 @@ The repository is managed by the `Mark2.slnx` solution at the root. Each project
 | `Layout/MainLayout.razor` | App layout |
 | `wwwroot/` | Static assets, `index.html` (startup loading screen), service worker, JS |
 | `.github/workflows/github-pages.yml` | Publish and deploy to GitHub Pages on push to `main` |
+| `docker/` | Docker build (.NET SDK image), nginx test server (HTTP on localhost, HTTPS with a self-signed certificate) and tools container; use `docker/mark2.sh` |
+| `tools/testdata/gen.py` | Generates marked answer sheet images with expected answers, and marked PDFs to print |
+| `tools/e2e/run.py` | End-to-end test with Playwright: runs Mark2 on the generated images and compares the spreadsheet with the expected answers |
 | `sbxenv.yaml`, `sbx/dotnet/` | Docker sandbox (sbx) environment with the .NET SDK (kit spec v3: `dotnet.yaml`, no recipe; the SDK is installed by an install hook, so no host Docker is needed) |
 
 ## Commands
@@ -50,7 +53,9 @@ dotnet run --project Mark2 --urls http://0.0.0.0:5130     # inside the sbx sandb
 dotnet publish Mark2 -c Release -p GHPages=true -p GHPagesBase=/   # production build (needs wasm-tools)
 ```
 
-There is no test project. Verify changes with `dotnet build` and, for UI or recognition changes, by running the app.
+There is no .NET test project. Verify changes with `dotnet build` and, for UI or recognition changes, by running the app. Outside the sbx sandbox, `docker/mark2.sh` builds and serves the app in Docker, and `tools/e2e/run.py` tests it end to end (see README).
+
+.NET on WebAssembly needs a secure context (`crypto.subtle`): served over plain HTTP, the app starts only on `localhost`.
 
 Release builds use AOT compilation and are slow; prefer Debug builds while iterating.
 

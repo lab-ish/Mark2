@@ -1,0 +1,17 @@
+# Build environment for Mark2: the official .NET SDK image with the wasm-tools workload
+# (needed for Release builds with AOT). The repository is mounted at /src.
+FROM mcr.microsoft.com/dotnet/sdk:11.0
+
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+    NUGET_PACKAGES=/nuget
+
+RUN dotnet workload install wasm-tools \
+    && mkdir -p /nuget /out /home/build \
+    && chmod 1777 /nuget /out /home/build
+
+# Run as the host user (see compose.yaml) so that bin/ and obj/ in the mounted repository are not owned by root
+ENV HOME=/home/build
+
+WORKDIR /src
