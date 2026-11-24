@@ -519,10 +519,13 @@
         isSavingLogImages = true;
         savedLogImages = 0;
 
-        var zipStream = new MemoryStream();
+        // The ZIP file is written to a Blob in JavaScript as it is made, since all the log images
+        // may not fit in the WebAssembly memory
+        JsBlobWriterStream? zipStream = null;
         int failed = 0;
         try
         {
+            zipStream = new JsBlobWriterStream(JSRuntime);
             using (var zip = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
             {
                 // The entries are written in the order of the images: an image that finishes early waits
@@ -568,20 +571,20 @@
             var dateTime = DateTime.Now;
             string area = ((int)(survey.AreaThreshold * 100)).ToString("D3");
             string color = ((int)(survey.ColorThreshold * 100)).ToString("D3");
-            zipStream.Position = 0;
-            await FileSaveAsStream(
-                $"Mark2-Logs-A{area}-C{color}-{dateTime.ToString("yyyyMMdd_HHmmss")}.zip",
-                "application/zip",
-                zipStream);
+            zipStream.Save($"Mark2-Logs-A{area}-C{color}-{dateTime.ToString("yyyyMMdd_HHmmss")}.zip", "application/zip");
 
             if (failed > 0)
             {
                 Snackbar.Add($"{Loc["LogImagesFailed"]}: {failed}", Severity.Warning);
             }
         }
+        catch (JSException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
         finally
         {
-            zipStream.Dispose();
+            zipStream?.Dispose();
             isSavingLogImages = false;
         }
     }
@@ -602,20 +605,6 @@
         try
         {
             await JSRuntime.InvokeVoidAsync("FileSaveAs", filename, contentType, content);
-        }
-        catch (JSException ex)
-        {
-            Snackbar.Add(ex.Message, Severity.Error);
-        }
-    }
-
-    // Saves a large file through a Blob; a data URL of a large ZIP file may fail
-    private async Task FileSaveAsStream(string filename, string contentType, Stream content)
-    {
-        try
-        {
-            using var streamRef = new DotNetStreamReference(content, leaveOpen: true);
-            await JSRuntime.InvokeVoidAsync("FileSaveAsStream", filename, contentType, streamRef);
         }
         catch (JSException ex)
         {
