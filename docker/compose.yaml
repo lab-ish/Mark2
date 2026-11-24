@@ -5,6 +5,9 @@
 #   docker/mark2.sh release [args...]  Release publish (AOT, as in CI)
 #   docker/mark2.sh cert               self-signed certificate for HTTPS (docker/certs/, not committed)
 #   docker/mark2.sh up | down          nginx on http://localhost:8080/ and https://<host>:8443/
+#
+# Set MARK2_SRC (in the environment or docker/.env, relative to docker/) to build another checkout
+# of Mark2 with these tools, e.g. MARK2_SRC=../../20_src
 name: mark2
 
 services:
@@ -15,7 +18,8 @@ services:
     image: mark2-build:11.0
     user: "${UID:-1000}:${GID:-1000}"
     volumes:
-      - ..:/src
+      # The app to build: this repository by default, or another checkout (e.g. a feature branch)
+      - ${MARK2_SRC:-..}:/src
       - nuget:/nuget
       - out:/out
     command: >
