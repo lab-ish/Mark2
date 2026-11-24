@@ -2,6 +2,7 @@
 
 @using Mark2Worker
 @using Microsoft.Extensions.Localization
+@using System.IO.Compression
 
 @implements IAsyncDisposable
 
@@ -51,7 +52,7 @@
             {
                 <MudItem xs="6" md="4">
                     <InputFile id="layoutFileInput" OnChange="LoadLayoutFile" hidden accept=".xlsx" />
-                    @if (stopwatch.IsRunning)
+                    @if (IsBusy)
                     {
                         <MudButton Variant="Variant.Filled" Size="Size.Large" Color="Color.Primary"
                             StartIcon="@Icons.Custom.FileFormats.FileExcel" FullWidth="true" Disabled=true>
@@ -73,7 +74,7 @@
             <MudItem xs="6" md="4">
                 <InputFile id="imageFilesInput" OnChange="LoadImageFiles" hidden multiple
                     accept=".png,.jpg,.jpeg,.bmp,.gif" />
-                @if (stopwatch.IsRunning)
+                @if (IsBusy)
                 {
                     <MudButton Variant="Variant.Filled" Size="Size.Large" Color="Color.Primary"
                         StartIcon="@Icons.Custom.FileFormats.FileImage" FullWidth="true" Disabled=true>
@@ -115,7 +116,7 @@
         </MudGrid>
     </MudCardContent>
     <MudCardActions Class="d-flex align-center justify-center" Style="padding-bottom: 1.5em;">
-        @if (@hasImages && @hasLayout && !stopwatch.IsRunning)
+        @if (@hasImages && @hasLayout && !IsBusy)
         {
             <MudFab HtmlTag="label" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayCircleFilled"
                 Label="@Loc["StartRecognition"]" OnClick=Start />
@@ -134,6 +135,11 @@
         <MudCardContent Style="padding-top: 2em;">
             <MudProgressLinear Color="Color.Primary" Min=0 Max=@imageFiles.Count Value="@processed"
                 Indeterminate="isStartingWorkers" />
+            @if (isSavingLogImages)
+            {
+                <MudProgressLinear Color="Color.Secondary" Min=0 Max=@survey.ImageFiles.Count Value="@savedLogImages"
+                    Style="margin-top: 1em;" />
+            }
         </MudCardContent>
         <MudCardActions Class="d-flex align-center justify-center" Style="padding-bottom: 1.5em;">
             @if (stopwatch.IsRunning)
@@ -144,6 +150,16 @@
             {
                 <MudFab HtmlTag="label" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download"
                     Label="@Loc["Download"]" OnClick=DownloadFile />
+                @if (isSavingLogImages)
+                {
+                    <MudFab HtmlTag="label" Color="Color.Secondary" StartIcon="@Icons.Material.Filled.FolderZip"
+                        Label="@($"{savedLogImages} / {survey.ImageFiles.Count}")" Disabled=true Style="margin-left: 1em;" />
+                }
+                else
+                {
+                    <MudFab HtmlTag="label" Color="Color.Secondary" StartIcon="@Icons.Material.Filled.FolderZip"
+                        Label="@Loc["DownloadLogImages"]" OnClick=DownloadLogImages Style="margin-left: 1em;" />
+                }
             }
         </MudCardActions>
     </MudCard>
@@ -236,6 +252,13 @@
 
     private int logIndex = 0;
     private bool isLoadingLogImage = false;
+
+    // Saving all the log images as a ZIP file after the recognition
+    private bool isSavingLogImages = false;
+    private int savedLogImages = 0;
+
+    // Loading files and starting the recognition are disabled while either is running
+    private bool IsBusy => stopwatch.IsRunning || isSavingLogImages;
 
     // Recognizes the images in parallel off the UI thread. Starting another .NET runtime in each worker
     // takes several seconds, so the workers start in the background when the page opens, while the
@@ -475,11 +498,103 @@
 
     private async Task DownloadLogImage()
     {
+        // survey.ImageFiles is in the order of the log images (imageFiles is in the order selected)
         await FileSaveAs(
-        $"Mark2-Log-{Path.GetFileNameWithoutExtension(imageFiles[logIndex].Name)}.png",
+        Survey.LogImageFileName(survey.ImageFiles[logIndex].Name),
         "image/png",
         survey.SelectedLogImage
         );
+    }
+
+    // Renders the log images of all the images on the workers in parallel and saves them as one ZIP file
+    private async Task DownloadLogImages()
+    {
+        if (workersTask is not { IsCompletedSuccessfully: true })
+        {
+            return;
+        }
+        var pool = workersTask.Result;
+        var files = survey.ImageFiles;
+
+        isSavingLogImages = true;
+        savedLogImages = 0;
+
+        var zipStream = new MemoryStream();
+        int failed = 0;
+        try
+        {
+            using (var zip = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                // The entries are written in the order of the images: an image that finishes early waits
+                // in pending until the images before it are written
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var pending = new Dictionary<int, byte[]?>();
+                int nextToWrite = 0;
+                void WriteReady()
+                {
+                    while (pending.Remove(nextToWrite, out var png))
+                    {
+                        if (png == null)
+                        {
+                            failed++;
+                        }
+                        else
+                        {
+                            var entry = zip.CreateEntry(UniqueName(Survey.LogImageFileName(files[nextToWrite].Name), names),
+                                CompressionLevel.NoCompression); // PNG is already compressed
+                            using var entryStream = entry.Open();
+                            entryStream.Write(png);
+                        }
+                        nextToWrite++;
+                    }
+                }
+
+                int next = 0;
+                async Task RenderImages()
+                {
+                    while (next < files.Count)
+                    {
+                        int i = next++;
+                        pending[i] = await survey.RenderLogImage(i, pool);
+                        WriteReady();
+                        savedLogImages++;
+                        StateHasChanged();
+                    }
+                }
+
+                await Task.WhenAll(Enumerable.Range(0, pool.Size).Select(_ => RenderImages()));
+            }
+
+            var dateTime = DateTime.Now;
+            string area = ((int)(survey.AreaThreshold * 100)).ToString("D3");
+            string color = ((int)(survey.ColorThreshold * 100)).ToString("D3");
+            zipStream.Position = 0;
+            await FileSaveAsStream(
+                $"Mark2-Logs-A{area}-C{color}-{dateTime.ToString("yyyyMMdd_HHmmss")}.zip",
+                "application/zip",
+                zipStream);
+
+            if (failed > 0)
+            {
+                Snackbar.Add($"{Loc["LogImagesFailed"]}: {failed}", Severity.Warning);
+            }
+        }
+        finally
+        {
+            zipStream.Dispose();
+            isSavingLogImages = false;
+        }
+    }
+
+    // Adds -2, -3, ... before the extension when images of the same name were loaded
+    private static string UniqueName(string name, HashSet<string> names)
+    {
+        var unique = name;
+        for (int n = 2; !names.Add(unique); n++)
+        {
+            unique = $"{Path.GetFileNameWithoutExtension(name)}-{n}{Path.GetExtension(name)}";
+        }
+        return unique;
     }
 
     private async Task FileSaveAs(string filename, string contentType, string content)
@@ -487,6 +602,20 @@
         try
         {
             await JSRuntime.InvokeVoidAsync("FileSaveAs", filename, contentType, content);
+        }
+        catch (JSException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+    }
+
+    // Saves a large file through a Blob; a data URL of a large ZIP file may fail
+    private async Task FileSaveAsStream(string filename, string contentType, Stream content)
+    {
+        try
+        {
+            using var streamRef = new DotNetStreamReference(content, leaveOpen: true);
+            await JSRuntime.InvokeVoidAsync("FileSaveAsStream", filename, contentType, streamRef);
         }
         catch (JSException ex)
         {

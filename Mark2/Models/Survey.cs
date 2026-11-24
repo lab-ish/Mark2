@@ -230,6 +230,32 @@ public class Survey
         }
     }
 
+    // Renders the log image of an image without changing the answers or the selected log image,
+    // so that all the log images can be saved after the recognition. Returns null when the worker fails.
+    public async Task<byte[]?> RenderLogImage(int index, WebWorkerPool workers)
+    {
+        MemoryStream stream = new();
+        await ImageFiles[index].OpenReadStream(1024 * 1024 * 24).CopyToAsync(stream);
+        var pageJson = JsonSerializer.Serialize(Pages[index % Pages.Count], WorkerJsonContext.Default.Page);
+
+        try
+        {
+            var resultJson = await workers.InvokeAsync<string>("Mark2Worker.WorkerMethods.Recognize",
+                [stream.ToArray(), pageJson, ColorThreshold, AreaThreshold, true]);
+            var result = JsonSerializer.Deserialize(resultJson, WorkerJsonContext.Default.RecognitionResult)!;
+            return result.LogImage == null ? null : Convert.FromBase64String(result.LogImage);
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.WriteLine(ex.Message);
+            return null;
+        }
+    }
+
+    // The file name of the log image of an image, the same for one image and for all images
+    public static string LogImageFileName(string imageFileName) =>
+        $"Mark2-Log-{Path.GetFileNameWithoutExtension(imageFileName)}.png";
+
     public string ResultSpreadsheet()
     {
         using var workbook = new XLWorkbook();

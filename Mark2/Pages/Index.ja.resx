@@ -183,4 +183,10 @@
   <data name="UpdateNow" xml:space="preserve">
     <value>今すぐ更新</value>
   </data>
+  <data name="DownloadLogImages" xml:space="preserve">
+    <value>結果画像を一括保存</value>
+  </data>
+  <data name="LogImagesFailed" xml:space="preserve">
+    <value>保存できなかった結果画像</value>
+  </data>
 </root>

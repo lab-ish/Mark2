@@ -183,4 +183,10 @@
   <data name="UpdateNow" xml:space="preserve">
     <value>Update now</value>
   </data>
+  <data name="DownloadLogImages" xml:space="preserve">
+    <value>Download Result Images</value>
+  </data>
+  <data name="LogImagesFailed" xml:space="preserve">
+    <value>Some result images could not be saved</value>
+  </data>
 </root>
