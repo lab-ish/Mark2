@@ -8,8 +8,11 @@ Run in the tools container (docker/compose.yaml), with the web server up (docker
 import argparse
 import csv
 import datetime
+import io
 import os
+import re
 import time
+import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -31,8 +34,9 @@ STYLE_NOTES = {
 }
 
 
-def run_mark2(url, layout: Path, images: list[Path], out: Path, area: int, color: int, timeout_s: int):
-    """Runs one recognition in the browser and returns the path of the downloaded spreadsheet."""
+def run_mark2(url, layout: Path, images: list[Path], out: Path, area: int, color: int, timeout_s: int, after=None):
+    """Runs one recognition in the browser and returns the path of the downloaded spreadsheet.
+    after(page, xlsx) runs more checks on the result page and returns lines for the report."""
     console = []
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -64,8 +68,82 @@ def run_mark2(url, layout: Path, images: list[Path], out: Path, area: int, color
         xlsx = out / d.value.suggested_filename
         d.value.save_as(xlsx)
         page.screenshot(path=out / "result-page.png", full_page=True)
+        extra = after(page, xlsx) if after else []
         browser.close()
-    return xlsx, elapsed, console
+    return xlsx, elapsed, console, extra
+
+
+def check_log_images(page, out: Path, xlsx: Path, images: list[Path], samples: int, timeout_s: int):
+    """Step 1: saves all the result (log) images as a ZIP file and checks it.
+    - one PNG per image, named as the single download (Mark2-Log-<image name>.png), of the image size
+    - the first images are the same bytes as the single download from the result card
+    - the spreadsheet downloaded again is the same (saving the images does not change the answers)"""
+    from PIL import Image
+
+    lines = ["", "## Result images (ZIP)", ""]
+    ok = True
+
+    start = time.monotonic()
+    button = page.get_by_text("Download Result Images", exact=True)
+    with page.expect_download(timeout=timeout_s * 1000) as d:
+        button.click()
+    zip_path = out / d.value.suggested_filename
+    d.value.save_as(zip_path)
+    elapsed = time.monotonic() - start
+    button.wait_for()  # the button comes back when the saving has finished
+    lines.append(f"- File: {zip_path.name} ({zip_path.stat().st_size / 1e6:.1f} MB, {elapsed:.1f} s)")
+
+    with zipfile.ZipFile(zip_path) as z:
+        entries = {i.filename: z.read(i) for i in z.infolist()}
+    expected_names = {f"Mark2-Log-{i.stem}.png" for i in images}
+    ok &= check(lines, "One entry per image", len(entries) == len(images), f"{len(entries)} entries / {len(images)} images")
+    ok &= check(lines, "Entry names", set(entries) == expected_names,
+                f"missing {sorted(expected_names - set(entries))[:5]}, extra {sorted(set(entries) - expected_names)[:5]}")
+
+    sizes = {i.stem: Image.open(i).size for i in images}
+    bad = []
+    for name, data in entries.items():
+        img = Image.open(io.BytesIO(data))
+        if img.format != "PNG" or img.size != sizes.get(name[len("Mark2-Log-"):-4]):
+            bad.append(name)
+    ok &= check(lines, "Valid PNG of the image size", not bad, f"{len(bad)} bad: {bad[:5]}")
+
+    # The single download of the first images, going right with the arrow of the result card
+    card = page.locator(".mud-card").last
+    order = sorted(images, key=lambda i: natural_key(i.name))
+    same = []
+    for n, image in enumerate(order[:samples]):
+        if n > 0:
+            card.locator(".mud-fab").nth(1).click()
+        card.locator(".mud-card-header").get_by_text(image.name, exact=True).wait_for()
+        # The button is rendered again (enabled) when the log image has been loaded
+        download = card.locator(".mud-card-header button:not([disabled])")
+        download.wait_for(timeout=timeout_s * 1000)
+        with page.expect_download() as d:
+            download.click()
+        single = Path(d.value.path()).read_bytes()
+        same.append(d.value.suggested_filename == f"Mark2-Log-{image.stem}.png"
+                    and entries.get(d.value.suggested_filename) == single)
+    ok &= check(lines, f"Same bytes as the single download (first {len(same)})", all(same), f"{same}")
+
+    with page.expect_download() as d:
+        page.get_by_text("Download", exact=True).click()
+    again = out / ("again-" + d.value.suggested_filename)
+    d.value.save_as(again)
+    ok &= check(lines, "Spreadsheet unchanged after saving the images", read_result(again) == read_result(xlsx), "")
+
+    lines.insert(3, f"- Result: {'PASS' if ok else 'FAIL'}")
+    return lines
+
+
+def check(lines, name, passed, detail):
+    lines.append(f"- [{'x' if passed else ' '}] {name}" + ("" if passed or not detail else f": {detail}"))
+    return passed
+
+
+def natural_key(name):
+    """Close to the natural sort of Mark2 (NaturalSort.Extension, ignoring case)."""
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
 
 
 def set_thresholds(page, area, color):
@@ -125,7 +203,7 @@ def compare(expected_rows, marks_rows, result):
     return per_set, per_style, mismatches
 
 
-def report(path: Path, args, images, elapsed, per_set, per_style, mismatches, console):
+def report(path: Path, args, images, elapsed, per_set, per_style, mismatches, console, extra=()):
     lines = [
         f"# Mark2 E2E report ({datetime.datetime.now():%Y-%m-%d %H:%M})",
         "",
@@ -161,6 +239,7 @@ def report(path: Path, args, images, elapsed, per_set, per_style, mismatches, co
         lines += [f"| {s} | {f} | {q} | {e} | {a} |" for s, f, q, e, a in mismatches[:200]]
         if len(mismatches) > 200:
             lines.append(f"\n... and {len(mismatches) - 200} more")
+    lines += list(extra)
     errors = [c for c in console if c.startswith(("[error]", "[pageerror]"))]
     lines += ["", f"## Browser errors ({len(errors)})", ""] + [f"- `{e}`" for e in errors[:50]]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -176,6 +255,10 @@ def main():
     p.add_argument("--area", type=int, default=40, help="area threshold (%%)")
     p.add_argument("--color", type=int, default=10, help="color threshold (%%)")
     p.add_argument("--timeout", type=int, default=600, help="seconds to wait for the recognition")
+    p.add_argument("--logs", action="store_true",
+                   help="also save all the result images as a ZIP file and check it (Step 1)")
+    p.add_argument("--log-samples", type=int, default=3,
+                   help="number of images to compare with the single download")
     args = p.parse_args()
 
     with (args.data / "expected.csv").open(encoding="utf-8") as f:
@@ -186,15 +269,21 @@ def main():
     images = [args.data / "images" / r["set"] / r["file"] for r in expected_rows]
 
     args.out.mkdir(parents=True, exist_ok=True)
-    xlsx, elapsed, console = run_mark2(args.url, args.layout, images, args.out, args.area, args.color, args.timeout)
+    after = (lambda page, xlsx: check_log_images(page, args.out, xlsx, images, args.log_samples, args.timeout)) \
+        if args.logs else None
+    xlsx, elapsed, console, extra = run_mark2(args.url, args.layout, images, args.out, args.area, args.color,
+                                              args.timeout, after)
     result = read_result(xlsx)
     per_set, per_style, mismatches = compare(expected_rows, marks_rows, result)
-    report(args.out / "report.md", args, images, elapsed, per_set, per_style, mismatches, console)
+    report(args.out / "report.md", args, images, elapsed, per_set, per_style, mismatches, console, extra)
     (args.out / "console.log").write_text("\n".join(console) + "\n", encoding="utf-8")
 
     total = sum(c["questions"] for c in per_set.values())
     correct = sum(c["correct"] for c in per_set.values())
     print(f"{correct}/{total} questions correct, {len(mismatches)} mismatches, {elapsed:.1f} s")
+    for line in extra:
+        if line.startswith("- "):
+            print(line[2:])
     print(f"report: {args.out / 'report.md'}")
 
 

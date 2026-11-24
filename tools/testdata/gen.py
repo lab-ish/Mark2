@@ -293,6 +293,7 @@ def main():
     p.add_argument("--seed", type=int, default=20261124)
     p.add_argument("--bulk", type=int, default=0,
                    help="instead of the test sets, generate this many scanner-like images (set 'bulk')")
+    p.add_argument("--dpi", type=int, default=200, help="resolution of the --bulk images")
     args = p.parse_args()
 
     questions = load_layout(args.layout)
@@ -302,7 +303,7 @@ def main():
 
     if args.bulk:
         generate_images(pdf, questions, args.out, rng,
-                        [("bulk", args.bulk, dict(style="normal", dpi=200, degrade=True, jpeg=85))])
+                        [("bulk", args.bulk, dict(style="normal", dpi=args.dpi, degrade=True, jpeg=85))])
         return
 
     generate_images(pdf, questions, args.out, rng, SETS)
