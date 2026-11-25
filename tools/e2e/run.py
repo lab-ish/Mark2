@@ -34,12 +34,15 @@ STYLE_NOTES = {
 }
 
 
+BROWSER = "chromium"
+
+
 def run_mark2(url, layout: Path, images: list[Path], out: Path, area: int, color: int, timeout_s: int, after=None):
     """Runs one recognition in the browser and returns the path of the downloaded spreadsheet.
     after(page, xlsx) runs more checks on the result page and returns lines for the report."""
     console = []
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = getattr(p, BROWSER).launch()
         page = browser.new_page(locale="en-US", viewport={"width": 1280, "height": 2000}, accept_downloads=True,
                                 # The test server uses a self-signed certificate (docker/mark2.sh cert)
                                 ignore_https_errors=True)
@@ -178,7 +181,7 @@ def check_corrections(page, out: Path, xlsx: Path, layout: Path, expected_rows, 
     ok = True
     card = page.locator(".mud-card").last
     header = card.locator(".mud-card-header")
-    rects = card.locator(".mark2-log-image svg rect")
+    rects = card.locator(".mark2-log-image svg rect.box")
 
     # The boxes are in the order of the questions and their areas (type 1 only)
     questions = load_layout(layout)
@@ -225,19 +228,36 @@ def check_corrections(page, out: Path, xlsx: Path, layout: Path, expected_rows, 
     def differences(q):
         return [int(v) for v in sorted(values(expected[q]) ^ values(recognized[q]), key=int)]
 
-    removed = []
+    def state(q, value):
+        return rects.nth(box_index[(q, value)]).get_attribute("class").split()[-1]
+
+    # The first click shows at once on the page, without rendering the image again
+    q0, v0 = wrong[0], differences(wrong[0])[0]
+    state0 = state(q0, v0)
+    start = time.monotonic()
+    click(q0, v0)
+    expect(rects.nth(box_index[(q0, v0)])).not_to_have_class(re.compile(rf"\b{state0}\b"), timeout=2000)
+    lines.append(f"- First click shown in {time.monotonic() - start:.2f} s ({state0} -> {state(q0, v0)})")
+
+    removed, added_marks = [], []
     for q in wrong:
         for value in differences(q):
-            click(q, value)
-            if str(value) in values(recognized[q]):
-                removed.append((q, value))
+            if (q, value) != (q0, v0):
+                click(q, value)
+            (removed if str(value) in values(recognized[q]) else added_marks).append((q, value))
     q_add = next(q for q in range(len(expected)) if q not in wrong and len(values(expected[q])) == 1
                  and questions[q].type == 1)
     v_add = next(a.value for a in questions[q_add].areas if str(a.value) not in values(expected[q_add]))
     click(q_add, v_add)
     added = (q_add, v_add)
+    added_marks.append(added)
     corrected = set(wrong) | {q_add}
-    wait_corrected(len(corrected))
+    changed_marks = len(removed) + len(added_marks)
+    wait_corrected(changed_marks)
+    ok &= check(lines, f"Display: {changed_marks} marks corrected in the header", True, "")
+    ok &= check(lines, "Display: blue fill for the added marks, blue frame for the removed marks",
+                all(state(*m) == "added" for m in added_marks) and all(state(*m) == "removed" for m in removed)
+                and card.locator(".mark2-log-image svg rect.frame").count() == len(removed), "")
     lines.append(f"- Image: {first}; fixed {len(wrong)} questions read wrong ({len(removed)} marks removed), "
                  f"added a mark to question {q_add + 1}")
 
@@ -290,7 +310,7 @@ def check_corrections(page, out: Path, xlsx: Path, layout: Path, expected_rows, 
 
     # Clicking the added mark again takes it back; the question is no longer corrected
     click(*added)
-    wait_corrected(len(wrong))
+    wait_corrected(changed_marks - 1)
     result_path = download_result(page, out, "unclicked-")
     result, fills = read_result(result_path), read_fills(result_path)
     ok &= check(lines, "Clicking again: the answer and the color as recognized",
@@ -398,7 +418,7 @@ def report(path: Path, args, images, elapsed, per_set, per_style, mismatches, co
     lines = [
         f"# Mark2 E2E report ({datetime.datetime.now():%Y-%m-%d %H:%M})",
         "",
-        f"- URL: {args.url}",
+        f"- URL: {args.url} ({args.browser})",
         f"- Test data: {args.data}",
         f"- Images: {len(images)}",
         f"- Area threshold: {args.area}, color threshold: {args.color}",
@@ -453,7 +473,10 @@ def main():
     p.add_argument("--corrections", action="store_true",
                    help="also correct the answers of the first image by hand and check them (Step 2); "
                         "the first image needs a question read wrong, e.g. --sets erased")
+    p.add_argument("--browser", choices=["chromium", "firefox"], default="chromium")
     args = p.parse_args()
+    global BROWSER
+    BROWSER = args.browser
 
     with (args.data / "expected.csv").open(encoding="utf-8") as f:
         expected_rows = [r for r in csv.DictReader(f) if not args.sets or r["set"] in args.sets]
