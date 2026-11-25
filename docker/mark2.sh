@@ -3,6 +3,7 @@
 #
 #   docker/mark2.sh build              Debug publish (fast, no AOT)
 #   docker/mark2.sh release [args...]  Release publish with AOT, as in CI (e.g. -p:EmccLinkOptimizationFlag=-O1)
+#                                      GHPAGES_BASE=/Mark2/ sets the base path (default /)
 #   docker/mark2.sh cert               Make a self-signed certificate for this host in docker/certs/
 #   docker/mark2.sh up | down | logs   Start / stop / show nginx: http://localhost:8080/ (this machine only)
 #                                      and https://<host>:8443/ (other machines; accept the certificate warning)
@@ -32,7 +33,7 @@ build)
         ;;
 release)
         shift
-        compose run --rm build sh -c 'rm -rf /out/* && dotnet publish Mark2 -c Release -p GHPages=true -p GHPagesBase=${GHPAGES_BASE:-/} -o /out "$@"' sh "$@"
+        compose run --rm -e GHPAGES_BASE="${GHPAGES_BASE:-/}" build sh -c 'rm -rf /out/* && dotnet publish Mark2 -c Release -p GHPages=true -p GHPagesBase=${GHPAGES_BASE:-/} -o /out "$@"' sh "$@"
         ;;
 cert)
         make_cert
