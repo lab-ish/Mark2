@@ -21,8 +21,12 @@ public partial class Item : IDisposable
     public List<MarkBox> Boxes { get; set; } = [];
 
     // The answers corrected by hand, by the index of the question. They change only the colors of the log image:
-    // a box marked by the correction is blue and a box unmarked by it is left as it is. Answers stay as recognized.
+    // a box marked by the correction is filled in blue and a box unmarked by it is framed in blue.
+    // Answers stay as recognized.
     public Dictionary<int, List<int>> Corrections { get; set; } = [];
+
+    // False leaves the mark boxes uncolored in the log image, for the app to draw them over the image
+    public bool ColorMarkBoxes { get; set; } = true;
 
     // Always encode as RGB; otherwise the encoder inherits the source format (e.g. grayscale JPEG) and drops the overlay colors
     private static readonly PngEncoder LogImageEncoder = new()
@@ -296,21 +300,14 @@ public partial class Item : IDisposable
                         X = topLeft[0],
                         Y = topLeft[1],
                         Width = bottomRight[0] - topLeft[0],
-                        Height = bottomRight[1] - topLeft[1]
+                        Height = bottomRight[1] - topLeft[1],
+                        Detected = detected
                     });
 
-                    bool marked = Corrections.TryGetValue(qid, out var corrected) ? corrected.Contains(area.Value) : detected;
-                    string? color = (marked, detected) switch
+                    if (ColorMarkBoxes)
                     {
-                        (true, false) => "#0000FFFF", // marked by the correction
-                        (true, true) => "#00FF00FF",
-                        (false, false) => "#FF0000FF",
-                        (false, true) => null // unmarked by the correction
-                    };
-                    if (color != null)
-                    {
-                        FillRect(topLeft[0], topLeft[1], bottomRight[0] - topLeft[0], bottomRight[1] - topLeft[1],
-                            Color.ParseHex(color).ToPixel<Rgba32>(), 0.4f);
+                        ColorMarkBox(Boxes[^1],
+                            Corrections.TryGetValue(qid, out var corrected) ? corrected.Contains(area.Value) : detected);
                     }
                 }
             }
@@ -403,6 +400,30 @@ public partial class Item : IDisposable
             }
 
             Answers.Add(_answers);
+        }
+    }
+
+    // Green for a mark and red for none as recognized; blue fill for a mark added by hand and
+    // a blue frame for a mark removed by hand (Mark2/Pages/Index.razor.css draws them the same way)
+    private void ColorMarkBox(MarkBox box, bool marked)
+    {
+        if (marked == box.Detected)
+        {
+            FillRect(box.X, box.Y, box.Width, box.Height,
+                Color.ParseHex(marked ? "#00FF00FF" : "#FF0000FF").ToPixel<Rgba32>(), 0.4f);
+        }
+        else if (marked)
+        {
+            FillRect(box.X, box.Y, box.Width, box.Height, Color.ParseHex("#0000FFFF").ToPixel<Rgba32>(), 0.4f);
+        }
+        else
+        {
+            var blue = Color.ParseHex("#0000FFFF").ToPixel<Rgba32>();
+            int t = MarkBox.FrameWidth(box);
+            FillRect(box.X, box.Y, box.Width, t, blue, 0.8f);
+            FillRect(box.X, box.Y + box.Height - t, box.Width, t, blue, 0.8f);
+            FillRect(box.X, box.Y + t, t, box.Height - 2 * t, blue, 0.8f);
+            FillRect(box.X + box.Width - t, box.Y + t, t, box.Height - 2 * t, blue, 0.8f);
         }
     }
 

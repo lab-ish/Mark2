@@ -9,4 +9,10 @@ public class MarkBox
     public int Y { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
+
+    // Whether the recognition found a mark in it
+    public bool Detected { get; set; }
+
+    // The width in pixels of the blue frame of a mark removed by hand
+    public static int FrameWidth(MarkBox box) => Math.Max(2, Math.Min(box.Width, box.Height) / 6);
 }

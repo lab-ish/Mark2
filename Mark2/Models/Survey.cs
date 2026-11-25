@@ -206,7 +206,9 @@ public class Survey
 
     private static string StringCellValue(IXLCell cell) => CellValue(cell).ToString(CultureInfo.CurrentCulture);
 
-    // The image is recognized in the Web Worker so that the UI thread stays responsive
+    // The image is recognized in the Web Worker so that the UI thread stays responsive.
+    // The log image to show leaves the mark boxes uncolored, since the page draws them over it
+    // (so that a correction shows at once).
     public async Task Recognize(int index, WebWorkerPool workers, bool updateLogImage = false)
     {
         MemoryStream stream = new();
@@ -217,7 +219,7 @@ public class Survey
         try
         {
             var resultJson = await workers.InvokeAsync<string>("Mark2Worker.WorkerMethods.Recognize",
-                [stream.ToArray(), pageJson, ColorThreshold, AreaThreshold, updateLogImage, CorrectionsJson(ImageFiles[index].Name)]);
+                [stream.ToArray(), pageJson, ColorThreshold, AreaThreshold, updateLogImage, string.Empty, false]);
             result = JsonSerializer.Deserialize(resultJson, WorkerJsonContext.Default.RecognitionResult)!;
         }
         catch (InvalidOperationException ex)
@@ -245,16 +247,9 @@ public class Survey
         }
     }
 
-    // Renders the log image of an image without changing the answers or the selected log image,
-    // so that all the log images can be saved after the recognition. Returns null when the worker fails.
+    // Renders the log image of an image to save it, with the mark boxes colored and the corrections,
+    // without changing the answers or the selected log image. Returns null when the worker fails.
     public async Task<byte[]?> RenderLogImage(int index, WebWorkerPool workers)
-    {
-        var logImage = await RenderLogImageBase64(index, workers);
-        return logImage == null ? null : Convert.FromBase64String(logImage);
-    }
-
-    // The same as RenderLogImage, as base64 to show it
-    public async Task<string?> RenderLogImageBase64(int index, WebWorkerPool workers)
     {
         MemoryStream stream = new();
         await ImageFiles[index].OpenReadStream(1024 * 1024 * 24).CopyToAsync(stream);
@@ -263,9 +258,9 @@ public class Survey
         try
         {
             var resultJson = await workers.InvokeAsync<string>("Mark2Worker.WorkerMethods.Recognize",
-                [stream.ToArray(), pageJson, ColorThreshold, AreaThreshold, true, CorrectionsJson(ImageFiles[index].Name)]);
+                [stream.ToArray(), pageJson, ColorThreshold, AreaThreshold, true, CorrectionsJson(ImageFiles[index].Name), true]);
             var result = JsonSerializer.Deserialize(resultJson, WorkerJsonContext.Default.RecognitionResult)!;
-            return result.LogImage;
+            return result.LogImage == null ? null : Convert.FromBase64String(result.LogImage);
         }
         catch (InvalidOperationException ex)
         {
@@ -286,8 +281,14 @@ public class Survey
     public bool IsCorrected(string fileName, int question) =>
         Corrections.TryGetValue(fileName, out var corrections) && corrections.ContainsKey(question);
 
+    // Whether the box is marked, after the corrections
+    public bool IsMarked(string fileName, MarkBox box) => EffectiveAnswer(fileName, box.Question).Contains(box.Value);
+
+    // The number of the boxes marked or unmarked by hand
     public int CorrectedCount(string fileName) =>
-        Corrections.TryGetValue(fileName, out var corrections) ? corrections.Count : 0;
+        Corrections.ContainsKey(fileName) && Boxes.TryGetValue(fileName, out var boxes)
+            ? boxes.Boxes.Count(box => IsMarked(fileName, box) != box.Detected)
+            : 0;
 
     // The answer to use: the correction if any, otherwise the recognized answer
     public List<int> EffectiveAnswer(string fileName, int question) =>

@@ -184,7 +184,7 @@
                     <MudIconButton Icon="@Icons.Material.Filled.Undo" Color="Color.Primary" OnClick=ClearCorrections
                         Disabled="@(isLoadingLogImage || survey.CorrectedCount(SelectedFileName) == 0)" />
                 </MudTooltip>
-                @if (isLoadingLogImage || isRenderingLogImage)
+                @if (isLoadingLogImage || isDownloadingLogImage)
                 {
                     <MudIconButton Icon="@Icons.Material.Filled.Download" Color="Color.Default" Disabled=true />
                 }
@@ -197,7 +197,7 @@
         <MudCardContent Style="padding-bottom: 2.5em;">
             <MudGrid>
                 <MudItem xs="2" Class="d-flex align-center justify-center">
-                    @if (logIndex > 0 && !isLoadingLogImage && !isRenderingLogImage)
+                    @if (logIndex > 0 && !isLoadingLogImage && !isDownloadingLogImage)
                     {
                         <MudFab StartIcon="@Icons.Material.Filled.ChevronLeft" Color="Color.Primary"
                             OnClick=DecrementLogIndex />
@@ -220,15 +220,29 @@
                             @if (survey.Boxes.TryGetValue(SelectedFileName, out var boxes))
                             {
                                 var questions = survey.Pages[logIndex % survey.Pages.Count].Questions;
-                                // Clicking a box marks or unmarks it; the boxes are drawn in the image, so they are transparent here
+                                // The mark boxes are drawn here, not in the image, so that clicking a box to mark or
+                                // unmark it shows at once. The colors are the same as in the saved log image (Item.ColorMarkBox).
                                 <svg viewBox="0 0 @boxes.Width @boxes.Height" preserveAspectRatio="none">
                                     @foreach (var box in boxes.Boxes)
                                     {
+                                        bool marked = survey.IsMarked(SelectedFileName, box);
+                                        string state = (marked, box.Detected) switch
+                                        {
+                                            (true, true) => "marked",
+                                            (false, false) => "unmarked",
+                                            (true, false) => "added",
+                                            (false, true) => "removed"
+                                        };
                                         <rect x="@box.X" y="@box.Y" width="@box.Width" height="@box.Height"
-                                            class="@(survey.IsCorrected(SelectedFileName, box.Question) ? "corrected" : "")"
-                                            @onclick="() => ToggleMark(box)">
+                                            class="box @state" @onclick="() => survey.ToggleMark(SelectedFileName, box.Question, box.Value)">
                                             <title>@questions[box.Question].Text: @box.Value</title>
                                         </rect>
+                                        @if (state == "removed")
+                                        {
+                                            int t = MarkBox.FrameWidth(box);
+                                            <rect x="@(box.X + t / 2.0)" y="@(box.Y + t / 2.0)" width="@(box.Width - t)"
+                                                height="@(box.Height - t)" stroke-width="@t" class="frame" />
+                                        }
                                     }
                                 </svg>
                             }
@@ -236,7 +250,7 @@
                     }
                 </MudItem>
                 <MudItem xs="2" Class="d-flex align-center justify-center">
-                    @if (logIndex < survey.ImageFiles.Count - 1 && !isLoadingLogImage && !isRenderingLogImage)
+                    @if (logIndex < survey.ImageFiles.Count - 1 && !isLoadingLogImage && !isDownloadingLogImage)
                     {
                         <MudFab StartIcon="@Icons.Material.Filled.ChevronRight" Color="Color.Primary"
                             OnClick=IncrementLogIndex />
@@ -285,10 +299,8 @@
     private bool isSavingLogImages = false;
     private int savedLogImages = 0;
 
-    // Correcting the answers by clicking the boxes on the log image: the log image is rendered again
-    // with the corrections, and only the result of the last click is shown
-    private bool isRenderingLogImage = false;
-    private int renderVersion = 0;
+    // The log image shown is rendered again with the mark boxes colored and the corrections to save it
+    private bool isDownloadingLogImage = false;
 
     private string SelectedFileName => survey.ImageFiles[logIndex].Name;
 
@@ -544,14 +556,31 @@
         );
     }
 
+    // Renders the log image shown, with the mark boxes colored and the corrections, and saves it
     private async Task DownloadLogImage()
     {
-        // survey.ImageFiles is in the order of the log images (imageFiles is in the order selected)
-        await FileSaveAs(
-        Survey.LogImageFileName(survey.ImageFiles[logIndex].Name),
-        "image/png",
-        survey.SelectedLogImage
-        );
+        if (workersTask is not { IsCompletedSuccessfully: true })
+        {
+            return;
+        }
+
+        isDownloadingLogImage = true;
+        try
+        {
+            // survey.ImageFiles is in the order of the log images (imageFiles is in the order selected)
+            var png = await survey.RenderLogImage(logIndex, workersTask.Result);
+            if (png == null)
+            {
+                Snackbar.Add($"{Loc["LogImagesFailed"]}: 1", Severity.Warning);
+                return;
+            }
+            await FileSaveAs(Survey.LogImageFileName(survey.ImageFiles[logIndex].Name), "image/png",
+                Convert.ToBase64String(png));
+        }
+        finally
+        {
+            isDownloadingLogImage = false;
+        }
     }
 
     // Renders the log images of all the images on the workers in parallel and saves them as one ZIP file
@@ -660,38 +689,7 @@
         }
     }
 
-    private async Task ToggleMark(MarkBox box)
-    {
-        survey.ToggleMark(SelectedFileName, box.Question, box.Value);
-        await RenderSelectedLogImage();
-    }
-
-    private async Task ClearCorrections()
-    {
-        survey.Corrections.Remove(SelectedFileName);
-        await RenderSelectedLogImage();
-    }
-
-    // Renders the selected log image again with the corrections. The previous image stays shown meanwhile.
-    private async Task RenderSelectedLogImage()
-    {
-        if (workersTask is not { IsCompletedSuccessfully: true })
-        {
-            return;
-        }
-
-        int version = ++renderVersion;
-        isRenderingLogImage = true;
-        var logImage = await survey.RenderLogImageBase64(logIndex, workersTask.Result);
-        if (version == renderVersion)
-        {
-            if (logImage != null)
-            {
-                survey.SelectedLogImage = logImage;
-            }
-            isRenderingLogImage = false;
-        }
-    }
+    private void ClearCorrections() => survey.Corrections.Remove(SelectedFileName);
 
     private async Task IncrementLogIndex()
     {

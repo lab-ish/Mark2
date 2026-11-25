@@ -16,10 +16,10 @@ public static partial class WorkerMethods
     // Recognizes the marks of one scanned image of the page given as JSON,
     // and returns the answers (and the log image if requested) as JSON of RecognitionResult.
     // correctionsJson is the answers corrected by hand by the index of the question (empty for none),
-    // which are shown in the log image.
+    // which are shown in the log image. colorMarkBoxes false leaves the mark boxes uncolored in the log image.
     [JSExport]
     public static async Task<string> Recognize(byte[] imageBytes, string pageJson,
-        double colorThreshold, double areaThreshold, bool withLogImage, string correctionsJson)
+        double colorThreshold, double areaThreshold, bool withLogImage, string correctionsJson, bool colorMarkBoxes)
     {
         var page = JsonSerializer.Deserialize(pageJson, WorkerJsonContext.Default.Page)!;
         var corrections = string.IsNullOrEmpty(correctionsJson)
@@ -38,7 +38,11 @@ public static partial class WorkerMethods
             imageLoaded = false;
         }
 
-        using Item item = new(page, colorThreshold, areaThreshold, image, withLogImage) { Corrections = corrections };
+        using Item item = new(page, colorThreshold, areaThreshold, image, withLogImage)
+        {
+            Corrections = corrections,
+            ColorMarkBoxes = colorMarkBoxes
+        };
         RecognitionResult result = new();
         if (imageLoaded)
         {
