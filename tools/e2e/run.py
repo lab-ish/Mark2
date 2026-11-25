@@ -291,11 +291,27 @@ def check_corrections(page, out: Path, xlsx: Path, layout: Path, expected_rows, 
     tinted = [tuple(center(after, q, v)) for q, v in removed if max(center(after, q, v)) - min(center(after, q, v)) > 30]
     ok &= check(lines, f"Log image: the removed marks are not colored ({len(removed)})", removed and not tinted,
                 f"{tinted[:5]}")
+    # The removed marks have an opaque blue frame of FrameWidth = max(3, min(w, h) / 3) around the box
+    def frame_width(w, h):
+        return max(3, min(w, h) // 3)
+
+    not_framed = []
+    for q, v in removed:
+        x, y, w, h = box(q, v)
+        t = frame_width(w, h)
+        ring = np.zeros(after.shape[:2], bool)
+        ring[max(y - t, 0):y + h + t, max(x - t, 0):x + w + t] = True
+        ring[y:y + h, x:x + w] = False
+        if not (after[ring] == (0, 0, 255)).all():
+            not_framed.append((q, v))
+    ok &= check(lines, f"Log image: an opaque blue frame around the removed marks ({len(removed)})",
+                removed and not not_framed, f"{not_framed[:5]}")
     inside = np.zeros(before.shape[:2], bool)
     for q in corrected:
         for area in questions[q].areas:
             x, y, w, h = box(q, area.value)
-            inside[y:y + h, x:x + w] = True
+            t = frame_width(w, h) if (q, area.value) in removed else 0
+            inside[max(y - t, 0):y + h + t, max(x - t, 0):x + w + t] = True
     changed = (before != after).any(axis=2)
     ok &= check(lines, "Log image: only the boxes of the corrected questions changed", not (changed & ~inside).any(),
                 f"{int((changed & ~inside).sum())} pixels outside")
