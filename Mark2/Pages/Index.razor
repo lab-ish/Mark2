@@ -240,8 +240,8 @@
                                         @if (state == "removed")
                                         {
                                             int t = MarkBox.FrameWidth(box);
-                                            <rect x="@(box.X + t / 2.0)" y="@(box.Y + t / 2.0)" width="@(box.Width - t)"
-                                                height="@(box.Height - t)" stroke-width="@t" class="frame" />
+                                            <rect x="@(box.X - t / 2.0)" y="@(box.Y - t / 2.0)" width="@(box.Width + t)"
+                                                height="@(box.Height + t)" stroke-width="@t" class="frame" />
                                         }
                                     }
                                 </svg>

@@ -36,11 +36,10 @@
     fill: #0000ff;
 }
 
-/* Unmarked by hand: a blue frame */
+/* Unmarked by hand: an opaque blue frame around the outside of the box */
 .mark2-log-image rect.frame {
     fill: none;
     stroke: #0000ff;
-    stroke-opacity: 0.8;
     pointer-events: none;
 }
 
@@ -52,5 +51,5 @@
 
 .mark2-corrected-count {
     margin-left: 0.5em;
-    color: #0000ff;
+    color: var(--mud-palette-info);
 }

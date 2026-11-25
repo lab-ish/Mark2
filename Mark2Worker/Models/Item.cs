@@ -418,12 +418,30 @@ public partial class Item : IDisposable
         }
         else
         {
+            // An opaque frame around the outside of the box, leaving the mark inside as scanned
             var blue = Color.ParseHex("#0000FFFF").ToPixel<Rgba32>();
             int t = MarkBox.FrameWidth(box);
-            FillRect(box.X, box.Y, box.Width, t, blue, 0.8f);
-            FillRect(box.X, box.Y + box.Height - t, box.Width, t, blue, 0.8f);
-            FillRect(box.X, box.Y + t, t, box.Height - 2 * t, blue, 0.8f);
-            FillRect(box.X + box.Width - t, box.Y + t, t, box.Height - 2 * t, blue, 0.8f);
+            int left = box.X - t, top = box.Y - t, right = box.X + box.Width + t, bottom = box.Y + box.Height + t;
+            FillRectClipped(left, top, right - left, t, blue);
+            FillRectClipped(left, box.Y + box.Height, right - left, t, blue);
+            FillRectClipped(left, box.Y, t, box.Height, blue);
+            FillRectClipped(box.X + box.Width, box.Y, t, box.Height, blue);
+        }
+    }
+
+    // Fills a rectangle opaquely, leaving out the part outside the log image
+    private void FillRectClipped(int x, int y, int w, int h, Rgba32 c)
+    {
+        if (LogImage == null)
+        {
+            return;
+        }
+
+        int x0 = Math.Max(x, 0), y0 = Math.Max(y, 0);
+        int x1 = Math.Min(x + w, LogImage.Width), y1 = Math.Min(y + h, LogImage.Height);
+        if (x0 < x1 && y0 < y1)
+        {
+            FillRect(x0, y0, x1 - x0, y1 - y0, c, 1.0f);
         }
     }
 

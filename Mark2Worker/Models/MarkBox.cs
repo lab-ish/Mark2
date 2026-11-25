@@ -13,6 +13,7 @@ public class MarkBox
     // Whether the recognition found a mark in it
     public bool Detected { get; set; }
 
-    // The width in pixels of the blue frame of a mark removed by hand
-    public static int FrameWidth(MarkBox box) => Math.Max(2, Math.Min(box.Width, box.Height) / 6);
+    // The width in pixels of the blue frame of a mark removed by hand, drawn around the outside of the box
+    // so that the mark (often black) inside does not hide it
+    public static int FrameWidth(MarkBox box) => Math.Max(3, Math.Min(box.Width, box.Height) / 3);
 }
