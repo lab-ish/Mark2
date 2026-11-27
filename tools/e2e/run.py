@@ -45,7 +45,10 @@ def run_mark2(url, layout: Path, images: list[Path], out: Path, area: int, color
         browser = getattr(p, BROWSER).launch()
         page = browser.new_page(locale="en-US", viewport={"width": 1280, "height": 2000}, accept_downloads=True,
                                 # The test server uses a self-signed certificate (docker/mark2.sh cert)
-                                ignore_https_errors=True)
+                                ignore_https_errors=True,
+                                # Headless Chromium never finishes the recognition when the service worker
+                                # controls the page (also on upstream's site; the usual Chrome is fine)
+                                service_workers="block" if BROWSER == "chromium" else "allow")
         page.on("console", lambda m: console.append(f"[{m.type}] {m.text}"))
         page.on("pageerror", lambda e: console.append(f"[pageerror] {e}"))
 
