@@ -49,7 +49,7 @@ ImageSharp 4 requires a Six Labors license key at build time. Set it in the `Six
 
 ## Testing with generated answer sheets
 
-`tools/testdata/gen.py` draws marks on an answer sheet PDF at the positions in its layout file, and writes the images with the expected answers (normal, light, half filled, small, overflowing and erased marks, with scanner-like distortion), and marked PDFs to print and scan. `tools/e2e/run.py` runs Mark2 in headless Chromium (Playwright) on the images and compares the downloaded spreadsheet with the expected answers. Both run in the tools container; `/in` and `/data` are `../10_in` and `../99_out` by default (`MARK2_IN` and `MARK2_DATA` change them).
+`tools/testdata/gen.py` draws marks on an answer sheet PDF at the positions in its layout file, and writes the images with the expected answers (normal, light, half filled, small, overflowing and erased marks, with scanner-like distortion), and marked PDFs to print and scan. `tools/e2e/run.py` runs Mark2 in headless Chromium (Playwright) on the images and compares the downloaded spreadsheet with the expected answers. Both run in the tools container; `/in` and `/data` are `../10_in` and `../80_test` by default (`MARK2_IN` and `MARK2_DATA` change them).
 
 ```sh
 % docker/mark2.sh build && docker/mark2.sh up

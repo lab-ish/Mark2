@@ -35,7 +35,7 @@ services:
     volumes:
       - ..:/src
       - ${MARK2_IN:-../../10_in}:/in:ro
-      - ${MARK2_DATA:-../../99_out}:/data
+      - ${MARK2_DATA:-../../80_test}:/data
     environment:
       MARK2_URL: ${MARK2_URL:-https://web/}
 
