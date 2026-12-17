@@ -110,7 +110,7 @@ class Gallery:
         return self.dialog.locator(".log-image-actions").inner_text().strip()
 
     def undo(self):
-        self.button("Undo the corrections of this image").click()
+        self.button("Undo all the corrections of this image").click()
 
     def zoomed(self):
         return self.dialog.locator(".log-image-zoomed").count() == 1
@@ -241,7 +241,7 @@ def main():
         g.filter("All")
         g.open("a-multiple")
         check("Mode: off when opened", g.button("Correct the answers by clicking the boxes").get_attribute("aria-pressed"), "false")
-        check("Mode: no undo button while off", g.button("Undo the corrections of this image").count(), 0)
+        check("Mode: no undo button while off", g.button("Undo all the corrections of this image").count(), 0)
         box = g.rects.first.bounding_box()
         center = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         numbers, state = g.counts(), g.state(1, 1)

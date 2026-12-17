@@ -361,7 +361,7 @@ def check_corrections(page, out: Path, xlsx: Path, layout: Path, expected_rows, 
     # Undoing the corrections of the image
     open_log_image(page, first)
     mode.click()
-    dialog.get_by_role("button", name="Undo the corrections of this image", exact=True).click()
+    dialog.get_by_role("button", name="Undo all the corrections of this image", exact=True).click()
     wait_corrected(0)
     ok &= check(lines, "Undo: the log image as recognized", download_log_image(page, timeout_s)[1] == original_log, "")
     close_dialog(page)
