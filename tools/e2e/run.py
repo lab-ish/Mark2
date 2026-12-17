@@ -183,7 +183,7 @@ PALE_BLUE = 44  # the color of a corrected cell (Survey.PaleBlue)
 
 
 def check_corrections(page, out: Path, xlsx: Path, layout: Path, expected_rows, images: list[Path], timeout_s: int):
-    """Step 2: corrects the answers of the first image by clicking the boxes on its log image and checks
+    """Step 2: corrects the answers of the first image read wrong by clicking the boxes on its log image and checks
     the spreadsheet, the log image, the ZIP file, undoing the corrections and recognizing again."""
     import sys
 
@@ -195,9 +195,9 @@ def check_corrections(page, out: Path, xlsx: Path, layout: Path, expected_rows, 
 
     lines = ["", "## Manual correction", ""]
     ok = True
-    card = page.locator(".mud-card").last
-    header = card.locator(".mud-card-header")
-    rects = card.locator(".mark2-log-image svg rect.box")
+    dialog = page.locator(".mud-dialog")
+    rects = dialog.locator("rect.mark-box")
+    mode = dialog.get_by_role("button", name="Correct the answers by clicking the boxes", exact=True)
 
     # The boxes are in the order of the questions and their areas (type 1 only)
     questions = load_layout(layout)
@@ -207,24 +207,20 @@ def check_corrections(page, out: Path, xlsx: Path, layout: Path, expected_rows, 
             for area in question.areas:
                 box_index[(q, area.value)] = len(box_index)
 
-    first = sorted(images, key=lambda i: natural_key(i.name))[0].name
-    # Go back to the first image (the check of the result images may have moved to the next ones)
-    left = card.locator(".mud-fab").first
-    while not header.get_by_text(first, exact=True).is_visible():
-        expect(left).to_be_enabled(timeout=timeout_s * 1000)
-        left.click()
-        page.wait_for_timeout(200)
-    expect(card.locator(".mud-card-header button").last).to_be_enabled(timeout=timeout_s * 1000)
-    expect(rects).to_have_count(len(box_index), timeout=60_000)
-    expected = next(r for r in expected_rows if r["file"] == first)
-    expected = [expected[k] for k in expected if k.startswith("q")]
-    original = read_result(xlsx)
-    original_fills = read_fills(xlsx)
-    recognized = original[first]
-    _, original_log = download_log_image(page, timeout_s)
-
     def values(answer):
         return set(filter(None, answer.split(";")))
+
+    original = read_result(xlsx)
+    original_fills = read_fills(xlsx)
+    answers = {r["file"]: [r[k] for k in r if k.startswith("q")] for r in expected_rows}
+    # The first image with a question read wrong
+    first = next(i.name for i in sorted(images, key=lambda i: natural_key(i.name))
+                 if any(values(a) != values(b) for a, b in zip(answers[i.name], original[i.name])))
+    expected, recognized = answers[first], original[first]
+    open_log_image(page, first)
+    mode.click()
+    expect(rects).to_have_count(len(box_index), timeout=60_000)
+    _, original_log = download_log_image(page, timeout_s)
 
     def click(q, value):
         rects.nth(box_index[(q, value)]).click()
@@ -234,10 +230,11 @@ def check_corrections(page, out: Path, xlsx: Path, layout: Path, expected_rows, 
         return [int(r.get_attribute(a)) for a in ("x", "y", "width", "height")]
 
     def wait_corrected(count):
+        label = dialog.locator(".result-label-corrected")
         if count:
-            expect(header).to_contain_text(f"Corrected: {count}", timeout=timeout_s * 1000)
+            expect(label).to_have_text(f"Corrected {count}", timeout=timeout_s * 1000)
         else:
-            expect(header).not_to_contain_text("Corrected", timeout=timeout_s * 1000)
+            expect(label).to_have_count(0, timeout=timeout_s * 1000)
 
     # Fix every question read wrong, and add a mark to one question read right
     wrong = [q for q in range(len(expected)) if values(expected[q]) != values(recognized[q])]
@@ -261,23 +258,24 @@ def check_corrections(page, out: Path, xlsx: Path, layout: Path, expected_rows, 
             if (q, value) != (q0, v0):
                 click(q, value)
             (removed if str(value) in values(recognized[q]) else added_marks).append((q, value))
-    q_add = next(q for q in range(len(expected)) if q not in wrong and len(values(expected[q])) == 1
-                 and questions[q].type == 1)
-    v_add = next(a.value for a in questions[q_add].areas if str(a.value) not in values(expected[q_add]))
+    # When all of them were read wrong, the mark is added to one that has just been fixed, but not to the same box
+    q_add, v_add = next((q, a.value) for q in sorted(range(len(expected)), key=lambda q: q in wrong)
+                        if questions[q].type == 1 and len(values(expected[q])) == 1
+                        for a in questions[q].areas if str(a.value) not in values(expected[q]) | values(recognized[q]))
     click(q_add, v_add)
     added = (q_add, v_add)
     added_marks.append(added)
     corrected = set(wrong) | {q_add}
-    changed_marks = len(removed) + len(added_marks)
-    wait_corrected(changed_marks)
-    ok &= check(lines, f"Display: {changed_marks} marks corrected in the header", True, "")
+    wait_corrected(len(corrected))
+    ok &= check(lines, f"Display: {len(corrected)} corrected questions", True, "")
     ok &= check(lines, "Display: blue fill for the added marks, blue frame for the removed marks",
-                all(state(*m) == "added" for m in added_marks) and all(state(*m) == "removed" for m in removed)
-                and card.locator(".mark2-log-image svg rect.frame").count() == len(removed), "")
+                all(state(*m) == "mark-added" for m in added_marks) and all(state(*m) == "mark-removed" for m in removed)
+                and dialog.locator("rect.mark-frame").count() == len(removed), "")
     lines.append(f"- Image: {first}; fixed {len(wrong)} questions read wrong ({len(removed)} marks removed), "
                  f"added a mark to question {q_add + 1}")
 
     # The spreadsheet has the corrected answers in pale blue, and the rest as before
+    close_dialog(page)
     result_path = download_result(page, out, "corrected-")
     result, fills = read_result(result_path), read_fills(result_path)
     want = list(expected)
@@ -292,6 +290,9 @@ def check_corrections(page, out: Path, xlsx: Path, layout: Path, expected_rows, 
                 all(result[f] == original[f] and fills[f] == original_fills[f] for f in original if f != first), "")
 
     # The log image: blue for the added mark, no color for the removed marks, the same elsewhere
+    open_log_image(page, first)
+    mode.click()
+    expect(rects).to_have_count(len(box_index), timeout=60_000)
     name, corrected_log = download_log_image(page, timeout_s)
     before = np.asarray(Image.open(io.BytesIO(original_log)).convert("RGB")).astype(int)
     after = np.asarray(Image.open(io.BytesIO(corrected_log)).convert("RGB")).astype(int)
@@ -334,43 +335,54 @@ def check_corrections(page, out: Path, xlsx: Path, layout: Path, expected_rows, 
     Image.open(io.BytesIO(corrected_log)).save(out / f"corrected-{name}")
 
     # The ZIP file has the corrected log image
+    close_dialog(page)
     with page.expect_download(timeout=timeout_s * 1000) as d:
         page.get_by_text("Download Log Images", exact=True).click()
     with zipfile.ZipFile(Path(d.value.path())) as z:
         ok &= check(lines, "ZIP file: the corrected log image", z.read(name) == corrected_log, "")
     page.get_by_text("Download Log Images", exact=True).wait_for(timeout=timeout_s * 1000)
 
-    # Clicking the added mark again takes it back; the question is no longer corrected
+    # Clicking the added mark again takes it back
+    open_log_image(page, first)
+    mode.click()
     click(*added)
-    wait_corrected(changed_marks - 1)
+    wait_corrected(len(wrong))
+    close_dialog(page)
     result_path = download_result(page, out, "unclicked-")
     result, fills = read_result(result_path), read_fills(result_path)
     ok &= check(lines, "Clicking again: the answer and the color as recognized",
-                result[first][q_add] == recognized[q_add] and fills[first][q_add] == original_fills[first][q_add], "")
+                result[first] == expected and (fills[first][q_add] == PALE_BLUE) == (q_add in wrong), "")
 
     # Undoing the corrections of the image
-    card.locator(".mud-card-header button").first.click()
+    open_log_image(page, first)
+    mode.click()
+    dialog.get_by_role("button", name="Undo the corrections of this image", exact=True).click()
     wait_corrected(0)
+    ok &= check(lines, "Undo: the log image as recognized", download_log_image(page, timeout_s)[1] == original_log, "")
+    close_dialog(page)
     result_path = download_result(page, out, "undone-")
     ok &= check(lines, "Undo: the spreadsheet as recognized",
                 read_result(result_path) == original and read_fills(result_path) == original_fills, "")
-    ok &= check(lines, "Undo: the log image as recognized", download_log_image(page, timeout_s)[1] == original_log, "")
 
     # Recognizing again asks first, and drops the corrections
+    open_log_image(page, first)
+    mode.click()
     click(wrong[0], differences(wrong[0])[0])
     wait_corrected(1)
+    close_dialog(page)
+    in_gallery = page.locator("#gallery .result-label-corrected")
+    expect(in_gallery).to_have_text("Corrected 1")
     page.get_by_text("Start Recognition", exact=True).click()
-    dialog = page.locator(".mud-dialog")
     expect(dialog).to_contain_text("will be lost")
     dialog.get_by_role("button", name="Cancel").click()
     expect(dialog).to_have_count(0)
-    wait_corrected(1)
+    expect(in_gallery).to_have_text("Corrected 1")
     ok &= check(lines, "Recognizing again: canceled, the corrections kept", True, "")
     page.get_by_text("Start Recognition", exact=True).click()
     dialog.get_by_role("button", name="Start Recognition").click()
     expect(page.get_by_text("Download", exact=True)).to_be_hidden()
     page.get_by_text("Download", exact=True).wait_for(timeout=timeout_s * 1000)
-    wait_corrected(0)
+    expect(in_gallery).to_have_count(0)
     result_path = download_result(page, out, "again-")
     ok &= check(lines, "Recognizing again: confirmed, the spreadsheet as recognized",
                 read_result(result_path) == original and read_fills(result_path) == original_fills, "")
@@ -503,8 +515,8 @@ def main():
     p.add_argument("--log-samples", type=int, default=3,
                    help="number of images to compare with the single download")
     p.add_argument("--corrections", action="store_true",
-                   help="also correct the answers of the first image by hand and check them (Step 2); "
-                        "the first image needs a question read wrong, e.g. --sets erased")
+                   help="also correct the answers of the first image read wrong by hand and check them (Step 2); "
+                        "an image needs a question read wrong, e.g. --sets erased")
     p.add_argument("--browser", choices=["chromium", "firefox"], default="chromium")
     args = p.parse_args()
     global BROWSER
