@@ -82,7 +82,7 @@ def run_mark2(url, layout: Path, images: list[Path], out: Path, area: int, color
 def check_log_images(page, out: Path, xlsx: Path, images: list[Path], samples: int, timeout_s: int):
     """Step 1: saves all the result (log) images as a ZIP file and checks it.
     - one PNG per image, named as the single download (Mark2-Log-<image name>.png), of the image size
-    - the first images are the same bytes as the single download from the result card
+    - the first images are the same bytes as the single download from the dialog of the gallery
     - the spreadsheet downloaded again is the same (saving the images does not change the answers)"""
     from PIL import Image
 
@@ -90,7 +90,7 @@ def check_log_images(page, out: Path, xlsx: Path, images: list[Path], samples: i
     ok = True
 
     start = time.monotonic()
-    button = page.get_by_text("Download Result Images", exact=True)
+    button = page.get_by_text("Download Log Images", exact=True)
     with page.expect_download(timeout=timeout_s * 1000) as d:
         button.click()
     zip_path = out / d.value.suggested_filename
@@ -114,17 +114,19 @@ def check_log_images(page, out: Path, xlsx: Path, images: list[Path], samples: i
             bad.append(name)
     ok &= check(lines, "Valid PNG of the image size", not bad, f"{len(bad)} bad: {bad[:5]}")
 
-    # The single download of the first images, going right with the arrow of the result card
-    card = page.locator(".mud-card").last
+    # The single download of the first images, going to the next one with the arrow key in the dialog
     order = sorted(images, key=lambda i: natural_key(i.name))
     same = []
     for n, image in enumerate(order[:samples]):
-        if n > 0:
-            card.locator(".mud-fab").nth(1).click()
-        card.locator(".mud-card-header").get_by_text(image.name, exact=True).wait_for()
+        if n == 0:
+            open_log_image(page, image.name)
+        else:
+            page.keyboard.press("ArrowRight")
+        page.locator(".log-image-name").get_by_text(image.name, exact=True).wait_for()
         name, single = download_log_image(page, timeout_s)
         same.append(name == f"Mark2-Log-{image.stem}.png" and entries.get(name) == single)
     ok &= check(lines, f"Same bytes as the single download (first {len(same)})", all(same), f"{same}")
+    close_dialog(page)
 
     with page.expect_download() as d:
         page.get_by_text("Download", exact=True).click()
@@ -136,10 +138,21 @@ def check_log_images(page, out: Path, xlsx: Path, images: list[Path], samples: i
     return lines
 
 
+def open_log_image(page, name):
+    """Opens the dialog of an image on the page of the gallery that is shown."""
+    page.locator(f'#gallery .gallery-item[title="{name}"]').click()
+    page.locator(".log-image-name").get_by_text(name, exact=True).wait_for()
+
+
+def close_dialog(page):
+    page.keyboard.press("Escape")
+    page.locator(".mud-dialog").wait_for(state="detached")
+
+
 def download_log_image(page, timeout_s):
-    """Downloads the log image shown in the result card; returns its file name and bytes."""
-    # The download button is the last one of the card header; it is enabled when the log image has been rendered
-    download = page.locator(".mud-card").last.locator(".mud-card-header button").last
+    """Downloads the log image shown in the dialog; returns its file name and bytes."""
+    # The button is enabled when the log image has been created
+    download = page.locator(".mud-dialog").get_by_role("button", name="Download the log image", exact=True)
     expect(download).to_be_enabled(timeout=timeout_s * 1000)
     with page.expect_download() as d:
         download.click()
@@ -322,10 +335,10 @@ def check_corrections(page, out: Path, xlsx: Path, layout: Path, expected_rows, 
 
     # The ZIP file has the corrected log image
     with page.expect_download(timeout=timeout_s * 1000) as d:
-        page.get_by_text("Download Result Images", exact=True).click()
+        page.get_by_text("Download Log Images", exact=True).click()
     with zipfile.ZipFile(Path(d.value.path())) as z:
         ok &= check(lines, "ZIP file: the corrected log image", z.read(name) == corrected_log, "")
-    page.get_by_text("Download Result Images", exact=True).wait_for(timeout=timeout_s * 1000)
+    page.get_by_text("Download Log Images", exact=True).wait_for(timeout=timeout_s * 1000)
 
     # Clicking the added mark again takes it back; the question is no longer corrected
     click(*added)
