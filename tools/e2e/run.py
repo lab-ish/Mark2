@@ -35,6 +35,7 @@ STYLE_NOTES = {
 
 
 BROWSER = "chromium"
+WORKERS = None
 
 
 def run_mark2(url, layout: Path, images: list[Path], out: Path, area: int, color: int, timeout_s: int, after=None):
@@ -51,6 +52,10 @@ def run_mark2(url, layout: Path, images: list[Path], out: Path, area: int, color
                                 service_workers="block" if BROWSER == "chromium" else "allow")
         page.on("console", lambda m: console.append(f"[{m.type}] {m.text}"))
         page.on("pageerror", lambda e: console.append(f"[pageerror] {e}"))
+
+        if WORKERS:
+            # The app takes one less than the logical processors
+            page.add_init_script(f"Object.defineProperty(navigator, 'hardwareConcurrency', {{ get: () => {WORKERS + 1} }})")
 
         page.goto(url)
         page.get_by_text("Load Layout").wait_for(timeout=120_000)
@@ -518,9 +523,11 @@ def main():
                    help="also correct the answers of the first image read wrong by hand and check them (Step 2); "
                         "an image needs a question read wrong, e.g. --sets erased")
     p.add_argument("--browser", choices=["chromium", "firefox"], default="chromium")
+    p.add_argument("--workers", type=int, help="number of workers (default: the one of the app). "
+                   "A Release build runs out of memory for code in Firefox with more than a few (check_memory.py)")
     args = p.parse_args()
-    global BROWSER
-    BROWSER = args.browser
+    global BROWSER, WORKERS
+    BROWSER, WORKERS = args.browser, args.workers
 
     with (args.data / "expected.csv").open(encoding="utf-8") as f:
         expected_rows = [r for r in csv.DictReader(f) if not args.sets or r["set"] in args.sets]
